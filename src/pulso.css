@@ -1,0 +1,103 @@
+@define-color ink #0b0c12;
+@define-color panel #12161f;
+@define-color raised #1a212c;
+@define-color line #2b3644;
+@define-color text #e8f7fb;
+@define-color muted #8b9eaa;
+@define-color yellow #f6e900;
+@define-color cyan #4fe3dc;
+@define-color magenta #ff5c93;
+
+* { border-radius: 0; }
+window { background: @ink; color: @text; }
+label selection { background: alpha(@yellow, 0.35); color: @text; }
+.mono, .uid, .balance, .dump, .chip, .brand { font-family: Hack, "Adwaita Mono", "DejaVu Sans Mono", monospace; }
+.muted { color: @muted; }
+.small { font-size: 12px; }
+
+/* Controls */
+button {
+  background: @raised; background-image: none; color: @text;
+  border: 1px solid @line; box-shadow: none; text-shadow: none;
+  padding: 6px 14px; min-height: 0;
+}
+button:hover { border-color: @cyan; }
+button:active { background: @line; }
+button:disabled { color: @muted; border-color: @line; }
+button:focus-visible, row:focus-visible { outline: 2px solid @cyan; outline-offset: 2px; }
+button.primary { background: @yellow; border-color: @yellow; color: @ink; font-weight: 700; padding: 9px 22px; }
+button.primary:hover { background: #fff46b; border-color: #fff46b; }
+button.primary:disabled { background: @raised; border-color: @line; color: @muted; }
+button.quiet { background: transparent; padding: 3px 10px; font-size: 12px; }
+popover > contents { background: @raised; border: 1px solid @line; color: @text; padding: 4px; }
+popover row:selected, popover row:hover { background: @line; }
+
+tooltip { background: @raised; border: 1px solid @line; color: @text; }
+scrollbar { background: transparent; border: none; }
+scrollbar slider { min-width: 6px; min-height: 6px; margin: 3px; border: none; background: @line; }
+scrollbar slider:hover { background: @muted; }
+
+/* Top bar */
+.topbar { background: #151821; border-bottom: 3px solid @yellow; padding: 10px 20px; }
+.brand { font-size: 18px; font-weight: 700; }
+.reader { font-size: 13px; }
+.reader.on { color: @cyan; }
+.reader.off { color: @magenta; }
+
+/* Backups */
+.sidebar { background: @panel; border-right: 1px solid @line; }
+.sidebar-title { font-weight: 700; padding: 16px 16px 8px 16px; }
+.sidebar list { background: transparent; }
+.sidebar row { background: transparent; padding: 9px 16px 9px 13px; border-left: 3px solid transparent; color: @text; }
+.sidebar row:hover { background: @raised; }
+.sidebar row:selected { background: @raised; border-left-color: @yellow; }
+.sidebar-foot { border-top: 1px solid @line; padding: 12px 16px; }
+.placeholder { padding: 16px; }
+
+/* The card */
+.plate { background: @panel; border: 1px solid @line; }
+.plate.card { border-color: @yellow; background-image: linear-gradient(135deg, #1a202c, #0f1219); }
+.plate.empty { border-style: dashed; }
+.plate.reading { animation: pulse 1.1s ease-in-out infinite alternate; }
+@keyframes pulse {
+  from { border-color: @line; box-shadow: 0 0 0 0 alpha(@cyan, 0); }
+  to { border-color: @cyan; box-shadow: 0 0 28px 0 alpha(@cyan, 0.35); }
+}
+.plate-body { padding: 18px 20px 14px 20px; }
+.stripe {
+  min-height: 9px;
+  background-image: repeating-linear-gradient(-45deg, @yellow 0, @yellow 9px, transparent 9px, transparent 18px);
+}
+.uid { font-size: 28px; font-weight: 700; }
+.plate-title { font-size: 16px; font-weight: 700; }
+.chip { border: 1px solid @cyan; color: @cyan; padding: 2px 8px; font-size: 12px; }
+.badge { padding: 3px 9px; font-size: 12px; font-weight: 700; color: @ink; }
+.badge.complete { background: @cyan; }
+.badge.partial { background: @magenta; }
+
+/* Sections */
+.section-head { border-bottom: 1px solid @line; padding-bottom: 6px; }
+.section-title { font-size: 17px; font-weight: 700; }
+.group-title { font-weight: 700; font-size: 13px; }
+.notice { border-left: 3px solid @magenta; background: alpha(@magenta, 0.09); padding: 8px 12px; }
+.record { border-left: 3px solid @magenta; background: @panel; padding: 10px 14px; }
+.record-value { font-size: 16px; }
+.balance { font-size: 40px; font-weight: 700; color: @yellow; }
+.th { color: @muted; font-size: 12px; }
+.debit { color: @magenta; }
+.credit { color: @cyan; }
+.dump { font-size: 13px; }
+.statusbar { background: @panel; border-top: 1px solid @line; padding: 7px 24px; color: @cyan; font-size: 12px; }
+.statusbar.error { color: @magenta; }
+.record.locked { border-left-color: @yellow; }
+.record.open { border-left-color: @cyan; }
+.sector { border: 1px solid @line; color: @muted; font-size: 13px; }
+.sector.closed {
+  background-image: repeating-linear-gradient(-45deg, alpha(@magenta, 0.16) 0, alpha(@magenta, 0.16) 5px, transparent 5px, transparent 10px);
+}
+.sector.open { border-color: @cyan; color: @cyan; background: alpha(@cyan, 0.08); }
+dropdown > button { padding: 8px 12px; }
+dropdown > button:disabled { color: @text; }
+
+.explain { margin-top: 6px; padding: 12px 14px; border-left: 2px solid alpha(@cyan, 0.5); background: alpha(@cyan, 0.04); }
+.explain .field { font-weight: 700; }

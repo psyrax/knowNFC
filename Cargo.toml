@@ -1,0 +1,8 @@
+[package]
+name = "know-nfc"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_12"] }
+libc = "0.2.191"
