@@ -9,5 +9,8 @@ pub mod explain;
 pub mod isodep;
 pub mod movilidad;
 pub mod proxmark;
+pub mod stations;
+pub mod suica;
+pub mod tripmap;
 pub mod view;
 pub mod xixei;

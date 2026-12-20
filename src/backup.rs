@@ -170,6 +170,9 @@ pub fn load_capture(path: &Path) -> Result<Capture, BackupError> {
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| BackupError::format("backup must use UTF-8"))?;
     let envelope = Json::parse(text)?;
+    if envelope.field("schema_version").is_err() && envelope.field("systems").is_ok() {
+        return read_felica_dump(&envelope);
+    }
     let schema = envelope.field("schema_version")?.unsigned()?;
     if schema != SCHEMA_VERSION {
         return Err(BackupError::UnsupportedSchema(schema));
@@ -179,6 +182,53 @@ pub fn load_capture(path: &Path) -> Result<Capture, BackupError> {
         validate_interpreted_record(record)?;
     }
     read_capture(envelope.field("capture")?)
+}
+
+/// Turn a FeliCa dump written by `nfcprobe` into a capture: one region per block read,
+/// named after its system and service, with the block number as the offset.
+fn read_felica_dump(dump: &Json) -> Result<Capture, BackupError> {
+    let code = |node: &Json, key: &str| -> Result<u16, BackupError> {
+        u16::from_str_radix(node.field(key)?.text()?, 16).map_err(|_| BackupError::format(format!("{key} must be a 16-bit hexadecimal code")))
+    };
+    let mut meta = vec![
+        Meta { key: "technology".into(), value: "NFC_F".into() },
+        Meta { key: "protocol".into(), value: "T3T".into() },
+    ];
+    if let Ok(idm) = dump.field("idm").and_then(Json::text) {
+        hex_field(dump, "idm")?;
+        meta.push(Meta { key: "uid".into(), value: idm.to_uppercase() });
+    }
+    let mut systems = Vec::new();
+    let mut regions = Vec::new();
+    for system in dump.field("systems")?.array()? {
+        let system_code = code(system, "code")?;
+        systems.push(format!("{system_code:04X}"));
+        for node in system.field("nodes")?.array()? {
+            let Ok(blocks) = node.field("blocks").and_then(Json::array) else { continue };
+            let kind = crate::suica::region_kind(system_code, code(node, "code")?);
+            for (number, block) in blocks.iter().enumerate() {
+                let bytes = parse_hex(block.text().and_then(|text| {
+                    if text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                        Ok(text)
+                    } else {
+                        Err(BackupError::format("a FeliCa block must be 16 bytes of hexadecimal"))
+                    }
+                })?)?;
+                regions.push(Region { kind: kind.clone(), offset: number as u32, bytes });
+            }
+        }
+    }
+    meta.push(Meta { key: "felica_systems".into(), value: systems.join(" ") });
+    meta.push(Meta { key: "reader".into(), value: "nfcprobe".into() });
+    Ok(Capture {
+        version: crate::protocol::VERSION,
+        board_revision: crate::protocol::BOARD_REVISION.to_owned(),
+        meta,
+        regions,
+        issues: Vec::new(),
+        complete: !dump.field("incomplete").and_then(Json::boolean).unwrap_or(false),
+        raw_events: Vec::new(),
+    })
 }
 
 fn validate_interpreted_record(record: &Json) -> Result<(), BackupError> {

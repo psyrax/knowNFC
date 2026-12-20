@@ -214,3 +214,30 @@ fn rejects_invalid_interpreted_records_in_an_otherwise_valid_backup() {
         );
     }
 }
+
+#[test]
+fn felica_dump_from_nfcprobe_opens_as_a_capture() {
+    let directory = TestDirectory::create();
+    let path = directory.0.join("dump.json");
+    let block = "160100022766E42CE427FC0100006200";
+    fs::write(&path, format!(r#"{{"schema": 1, "idm": "0123456789abcdef", "ic_name": null, "incomplete": false,
+        "systems": [{{"code": "0003", "nodes": [
+            {{"kind": "area", "code": "0000", "end": "FFFE"}},
+            {{"kind": "service", "code": "090F", "blocks": ["{block}", "{block}"]}}]}},
+          {{"code": "FE00", "nodes": []}}]}}"#)).unwrap();
+    let capture = load_capture(&path).unwrap();
+    let meta = |key: &str| capture.meta.iter().find(|entry| entry.key == key).map(|entry| entry.value.as_str());
+    assert_eq!((meta("technology"), meta("uid"), meta("felica_systems")), (Some("NFC_F"), Some("0123456789ABCDEF"), Some("0003 FE00")));
+    assert!(capture.complete);
+    assert_eq!(capture.regions.iter().map(|region| (region.kind.as_str(), region.offset)).collect::<Vec<_>>(),
+        [("FELICA_0003_090F", 0), ("FELICA_0003_090F", 1)]);
+    assert_eq!(know_nfc::suica::report(&capture).unwrap().history.len(), 2);
+}
+
+#[test]
+fn felica_dump_with_a_malformed_block_is_rejected() {
+    let directory = TestDirectory::create();
+    let path = directory.0.join("dump.json");
+    fs::write(&path, r#"{"schema": 1, "systems": [{"code": "0003", "nodes": [{"kind": "service", "code": "090F", "blocks": ["1601"]}]}]}"#).unwrap();
+    assert!(matches!(load_capture(&path), Err(BackupError::InvalidFormat(_))));
+}

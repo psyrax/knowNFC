@@ -19,6 +19,7 @@ pub fn meta_label(key: &str) -> String {
         "cdmx_mi_aid" => "AID".into(),
         "emv_sw" => "Respuesta del directorio de pagos".into(),
         "emv_aid" => "Aplicación de pago".into(),
+        "felica_systems" => "Sistemas FeliCa".into(),
         "reader" => "Lector".into(),
         "reader_serial" => "Serie del lector".into(),
         "reader_firmware" => "Firmware del lector".into(),
@@ -68,6 +69,10 @@ pub fn region_label(kind: &str) -> String {
         _ if kind.starts_with("MFC_SECTOR_") => match kind["MFC_SECTOR_".len()..].parse::<u32>() {
             Ok(sector) => format!("Sector {sector}"),
             Err(_) => kind.replace('_', " "),
+        },
+        _ if kind.starts_with("FELICA_") => match kind["FELICA_".len()..].split_once('_') {
+            Some((system, service)) => format!("Servicio {service} · sistema {system}"),
+            None => kind.replace('_', " "),
         },
         "CDMX_MI_SELECT" => "Selección de aplicación".into(),
         _ if kind.starts_with("CDMX_MI_") => crate::movilidad::file_label(kind),
