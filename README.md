@@ -49,3 +49,7 @@ Para cargar el firmware, selecciona **Electronic Cats BomberCat** y el puerto de
 | Otras tecnologías detectadas | Identidad y parámetros disponibles. Las lecturas de contenido sin soporte se indican en el resultado |
 
 La cobertura depende del protocolo y la tarjeta. El firmware usa operaciones públicas de lectura. El JSON de esquema 1 conserva metadatos, regiones en hexadecimal, registros interpretados, incidencias y tramas aceptadas. Los respaldos tienen permisos privados en Linux y requieren un destino local que admita enlaces duros.
+
+## Licencia
+
+knowNFC es software libre bajo la [GNU General Public License](LICENSE), versión 3 o posterior.
