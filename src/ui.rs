@@ -737,17 +737,19 @@ impl Ui {
         };
         let balance = gtk::Box::new(gtk::Orientation::Vertical, 0);
         balance.append(&label("Saldo tras el último movimiento", &["muted", "small"]));
-        balance.append(&value_label(&latest.balance.to_string(), &["balance"]));
-        balance.append(&label("unidades de la tarjeta", &["muted", "small"]));
+        balance.append(&value_label(&movilidad::pesos(latest.balance), &["balance"]));
+        balance.append(&label("pesos", &["muted", "small"]));
         balance.set_valign(gtk::Align::Start);
 
         let table = gtk::Grid::new();
         table.set_column_spacing(32);
         table.set_row_spacing(8);
         table.set_hexpand(true);
-        for (column, title) in ["Operación", "Movimiento", "Importe", "Saldo posterior"].into_iter().enumerate() {
+        // Columns holding words rather than figures are left-aligned.
+        let is_text = |column: usize| (1..=3).contains(&column);
+        for (column, title) in ["Operación", "Fecha", "Hora", "Movimiento", "Importe", "Saldo posterior"].into_iter().enumerate() {
             let header = label(title, &["th"]);
-            header.set_xalign(if column == 1 { 0.0 } else { 1.0 });
+            header.set_xalign(if is_text(column) { 0.0 } else { 1.0 });
             table.attach(&header, column as i32, 0, 1, 1);
         }
         for (index, movement) in report.movements.iter().enumerate() {
@@ -755,13 +757,15 @@ impl Ui {
             let tone = if movement.amount < 0 { "debit" } else { "credit" };
             let cells = [
                 (movement.number.to_string(), vec!["mono", "muted"]),
+                (movement.date_text(), vec!["mono"]),
+                (movement.time_text(), vec!["mono", "muted"]),
                 (movement.name.to_owned(), vec![]),
-                (format!("{:+}", movement.amount), vec!["mono", tone]),
-                (movement.balance.to_string(), vec!["mono"]),
+                (movilidad::signed_pesos(movement.amount), vec!["mono", tone]),
+                (movilidad::pesos(movement.balance), vec!["mono"]),
             ];
             for (column, (text, classes)) in cells.into_iter().enumerate() {
                 let cell = value_label(&text, &classes);
-                cell.set_xalign(if column == 1 { 0.0 } else { 1.0 });
+                cell.set_xalign(if is_text(column) { 0.0 } else { 1.0 });
                 table.attach(&cell, column as i32, row, 1, 1);
             }
         }
@@ -770,7 +774,7 @@ impl Ui {
         let right = gtk::Box::new(gtk::Orientation::Vertical, 12);
         table.set_halign(gtk::Align::Start);
         right.append(&table);
-        let caveat = label("Importes y saldos en unidades de la tarjeta. La equivalencia en pesos, la fecha y la estación están sin verificar.", &["muted", "small"]);
+        let caveat = label("Importes en pesos, tomando la unidad de la tarjeta como centavos. La hora es la del validador: la tarjeta no indica zona horaria ni estación.", &["muted", "small"]);
         caveat.set_wrap(true);
         caveat.set_width_chars(28);
         right.append(&caveat);
