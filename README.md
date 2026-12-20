@@ -12,6 +12,10 @@ Para diagnosticar una lectura sin abrir la ventana, ejecuta `./scripts/abrir.sh 
 
 Si Pulso no encuentra un puerto, ejecuta `bash scripts/diagnostico-usb.sh` en tu terminal de escritorio. En modo BOOTSEL la placa aparece como unidad `RPI-RP2`; copia ahí `build/firmware/know_nfc.uf2` y espera a que reinicie. Pulso detecta el puerto por sí solo en un par de segundos. Si Linux muestra un puerto sin permisos, comprueba el grupo propietario con `ls -l /dev/ttyACM0` (ajusta el nombre al puerto real).
 
+## Lector Proxmark3
+
+Un Proxmark3 con firmware Iceman se usa tal cual, sin instalar su cliente: conéctalo y elígelo en la barra superior. Lee MIFARE Classic, etiquetas Tipo 2 y tarjetas ISO-DEP (NDEF, Movilidad Integrada y de pago). Detalles en [docs/features/08-proxmark3.md](docs/features/08-proxmark3.md).
+
 ## Lector y escritor XIXEI X7
 
 Pulso también lee con un XIXEI X7. Da acceso a tu usuario una sola vez con `sudo bash scripts/permisos-xixei.sh`. Si al conectarlo aparece como el disco `X7 USB DISK`, aprieta su botón para pasarlo a modo lector. Con dos lectores conectados, elige cuál usar en la barra superior.

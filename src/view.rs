@@ -21,6 +21,7 @@ pub fn meta_label(key: &str) -> String {
         "emv_aid" => "Aplicación de pago".into(),
         "reader" => "Lector".into(),
         "reader_serial" => "Serie del lector".into(),
+        "reader_firmware" => "Firmware del lector".into(),
         other => other.replace('_', " "),
     }
 }

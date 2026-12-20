@@ -13,6 +13,8 @@ pub fn ports() -> Vec<String> {
                 .unwrap_or(&path).display().to_string()
         }).collect();
     ports.sort();
+    // A Proxmark is a serial port too, but it speaks its own language.
+    ports.retain(|port| !crate::proxmark::is_device(Path::new(port)));
     let tagged: Vec<_> = ports.iter().filter(|port| {
         let Some(tty) = fs::canonicalize(port).ok().and_then(|path| path.file_name().map(|name| name.to_owned())) else {
             return false;
@@ -28,6 +30,7 @@ pub fn ports() -> Vec<String> {
         })
     }).cloned().collect();
     let mut readers = if tagged.is_empty() { ports } else { tagged };
+    readers.extend(crate::proxmark::devices());
     readers.extend(crate::xixei::devices());
     readers
 }
@@ -36,7 +39,14 @@ pub fn ports() -> Vec<String> {
 pub fn reader_name(port: &str) -> String {
     let path = fs::canonicalize(port).unwrap_or_else(|_| port.into());
     let node = path.file_name().map_or_else(|| port.to_owned(), |name| name.to_string_lossy().into_owned());
-    format!("{} en {node}", if crate::xixei::is_device(&path) { "XIXEI X7" } else { "BomberCat" })
+    let reader = if crate::xixei::is_device(&path) {
+        "XIXEI X7"
+    } else if crate::proxmark::is_device(&path) {
+        "Proxmark3"
+    } else {
+        "BomberCat"
+    };
+    format!("{reader} en {node}")
 }
 
 pub struct Reading {
@@ -47,6 +57,9 @@ pub struct Reading {
 pub fn read_card(path: &Path) -> io::Result<Reading> {
     if crate::xixei::is_device(path) {
         return crate::xixei::read_card(path);
+    }
+    if crate::proxmark::is_device(path) {
+        return crate::proxmark::read_card(path);
     }
     let mut port = OpenOptions::new().read(true).write(true).open(path).map_err(|error| {
         io::Error::new(error.kind(), format!("No se pudo abrir {}: {error}", path.display()))
@@ -77,10 +90,31 @@ pub fn trace(path: &Path) -> io::Result<Vec<String>> {
         let done = line.starts_with("END ");
         lines.push(line.trim_end().to_owned());
         if done {
-            return Ok(lines);
+            return Ok(hide_payment_answers(lines));
         }
     }
     Err(io::Error::other("La placa no terminó la traza. ¿Tiene el firmware con TRACE?"))
+}
+
+/// A trace shows packets as exchanged, before any card number is truncated.
+/// Once the payment directory has been asked for, the card's answers are left out.
+pub fn hide_payment_answers(lines: Vec<String>) -> Vec<String> {
+    const DIRECTORY: &str = "325041592E5359532E4444463031"; // 2PAY.SYS.DDF01
+    let mut payment = false;
+    lines.into_iter().map(|line| {
+        let fields: Vec<&str> = line.split(' ').collect();
+        match fields.as_slice() {
+            ["NCI", _, "TX", packet] if packet.contains(DIRECTORY) => payment = true,
+            ["NCI", id, "RX", packet] if payment => {
+                return format!("NCI {id} RX (oculto: {} bytes de una tarjeta de pago)", packet.len() / 2);
+            }
+            ["DATA", id, kind, offset, hex] if crate::emv::is_region(kind) => {
+                return format!("DATA {id} {kind} {offset} (oculto: {} bytes)", hex.len() / 2);
+            }
+            _ => {}
+        }
+        line
+    }).collect()
 }
 
 pub fn read_card_from<T: Read + Write>(transport: T) -> io::Result<Reading> {

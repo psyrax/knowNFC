@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-- `src/`: Rust crate `know-nfc`. The library (`lib.rs`) holds the serial protocol (`protocol.rs`, `device.rs`), NDEF decoding (`ndef.rs`), JSON backups (`backup.rs`, `backup/json.rs`), the XIXEI X7 HID reader and writer (`xixei.rs`), the CDMX transport card report (`movilidad.rs`), the payment card report (`emv.rs`), the field-by-field explanation of each part of a card (`explain.rs`) and presentation wording and table layouts (`view.rs`). The binary (`main.rs`) is the CLI entry point and opens the GTK4 window defined in `ui.rs` and styled by `pulso.css`.
+- `src/`: Rust crate `know-nfc`. The library (`lib.rs`) holds the serial protocol (`protocol.rs`, `device.rs`), NDEF decoding (`ndef.rs`), JSON backups (`backup.rs`, `backup/json.rs`), the XIXEI X7 HID reader and writer (`xixei.rs`), the Proxmark3 reader (`proxmark.rs`) and the ISO-DEP reads any reader can run (`isodep.rs`), the CDMX transport card report (`movilidad.rs`), the payment card report (`emv.rs`), the field-by-field explanation of each part of a card (`explain.rs`) and presentation wording and table layouts (`view.rs`). The binary (`main.rs`) is the CLI entry point and opens the GTK4 window defined in `ui.rs` and styled by `pulso.css`.
 - `tests/`: integration tests, one file per library module.
 - `firmware/know_nfc/`: Arduino sketch for the BomberCat v1.3, with wire fixtures in `fixtures/`.
 - `scripts/`: setup, launch and USB diagnostics. `docs/features/`: one page per feature. `assets/mockups/`: visual references.

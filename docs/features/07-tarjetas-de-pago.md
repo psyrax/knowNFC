@@ -20,7 +20,9 @@ Probado con una Mastercard de crédito (10 registros de 44 bytes). Una Visa de c
 
 `emv::redact` se aplica al terminar de recibir la captura, antes de mostrarla, respaldarla o imprimirla con `--debug`. Conserva los primeros seis y los últimos cuatro dígitos del número en todos los lugares donde la tarjeta lo repite (objetos `5A`, `57`, `9F6B` y `56`) y pone en cero los datos de verificación de la banda magnética. Las tramas recibidas se reescriben con los mismos bytes. La fecha de vencimiento y el nombre que entregue la tarjeta sí se guardan.
 
-`--traza` muestra los paquetes tal como los intercambia el controlador y no pasa por este recorte: con una tarjeta de pago imprime el número completo en la terminal.
+Si al leer los objetos de un archivo algo no cuadra, el archivo entero se guarda en ceros: no se conserva nada que no se haya podido revisar hasta el último byte. También se borran los datos de verificación de pista sueltos (`9F1F`, `9F20`).
+
+`--traza` muestra paquetes sin recortar, así que el firmware no lee datos de pago durante una traza y, por si la placa tiene un firmware anterior, la aplicación oculta las respuestas de la tarjeta desde que se pide el directorio de pagos.
 
 ## Qué se muestra
 

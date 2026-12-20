@@ -491,7 +491,8 @@ void readPublicData(Capture &capture, const Tag &tag) {
       bool ndefAbsent = false;
       r = type4(capture, ndefAbsent);
       if ((ndefAbsent || r == R::Ok) && (tag.technology == 0 || tag.technology == 1)) {
-        if ((mobility(capture) || payment(capture)) && ndefAbsent) r = R::Ok;
+        // A trace prints packets as exchanged, so it never asks for payment data.
+        if ((mobility(capture) || (!capture.trace && payment(capture))) && ndefAbsent) r = R::Ok;
       }
       capture.issue(r, "T4_FILE");
       break;

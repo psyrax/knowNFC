@@ -131,11 +131,18 @@ pub fn redact(capture: &mut Capture) -> bool {
             continue; // bare values: reading them as objects would damage them
         }
         let before = bytes.clone();
+        if !well_formed(&before) {
+            // A number could hide past the point where reading the objects stopped:
+            // keep nothing of a file that cannot be checked to its last byte.
+            bytes.fill(0);
+        }
         for (tag, range) in objects(&before) {
             match tag {
                 0x5A => mask_number(&mut bytes[range], false),
                 0x57 | 0x9F6B => mask_number(&mut bytes[range], true),
                 0x56 => mask_track1(&mut bytes[range]),
+                // The verification data of each track, when stored on its own.
+                0x9F1F | 0x9F20 => bytes[range].fill(0),
                 _ => {}
             }
         }
@@ -208,7 +215,13 @@ pub fn tree(bytes: &[u8]) -> Vec<Object> {
     found
 }
 
-fn walk(bytes: &[u8], span: Range<usize>, depth: u8, found: &mut Vec<Object>) {
+/// Whether every byte belongs to a well-formed object.
+fn well_formed(bytes: &[u8]) -> bool {
+    walk(bytes, 0..bytes.len(), 0, &mut Vec::new())
+}
+
+/// Returns false when it had to stop before the end of the span.
+fn walk(bytes: &[u8], span: Range<usize>, depth: u8, found: &mut Vec<Object>) -> bool {
     let (mut pos, end) = (span.start, span.end);
     while pos < end {
         if bytes[pos] == 0 || bytes[pos] == 0xFF {
@@ -220,9 +233,9 @@ fn walk(bytes: &[u8], span: Range<usize>, depth: u8, found: &mut Vec<Object>) {
         pos += 1;
         if tag & 0x1F == 0x1F {
             loop {
-                let Some(&byte) = bytes[..end].get(pos) else { return };
+                let Some(&byte) = bytes[..end].get(pos) else { return false };
                 if tag > 0xFFFF {
-                    return;
+                    return false;
                 }
                 tag = (tag << 8) | u32::from(byte);
                 pos += 1;
@@ -231,27 +244,28 @@ fn walk(bytes: &[u8], span: Range<usize>, depth: u8, found: &mut Vec<Object>) {
                 }
             }
         }
-        let Some(&first) = bytes[..end].get(pos) else { return };
+        let Some(&first) = bytes[..end].get(pos) else { return false };
         pos += 1;
         let length = match first {
             0..=0x7F => usize::from(first),
             0x81 | 0x82 => {
                 let count = usize::from(first & 3);
-                let Some(raw) = bytes[..end].get(pos..pos + count) else { return };
+                let Some(raw) = bytes[..end].get(pos..pos + count) else { return false };
                 pos += count;
                 raw.iter().fold(0, |sum, &byte| (sum << 8) | usize::from(byte))
             }
-            _ => return,
+            _ => return false,
         };
         if length > end - pos {
-            return;
+            return false;
         }
         found.push(Object { tag, depth, constructed, value: pos..pos + length });
-        if constructed {
-            walk(bytes, pos..pos + length, depth + 1, found);
+        if constructed && !walk(bytes, pos..pos + length, depth + 1, found) {
+            return false;
         }
         pos += length;
     }
+    true
 }
 
 pub(crate) fn nibbles(bytes: &[u8]) -> Vec<u8> {

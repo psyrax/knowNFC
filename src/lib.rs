@@ -6,6 +6,8 @@ pub mod protocol;
 pub mod device;
 pub mod emv;
 pub mod explain;
+pub mod isodep;
 pub mod movilidad;
+pub mod proxmark;
 pub mod view;
 pub mod xixei;

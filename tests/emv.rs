@@ -152,3 +152,34 @@ fn reading_through_the_serial_link_never_returns_the_full_number() {
     assert!(reading.capture.raw_events.iter().all(|event| !event.contains("5413330089020011")));
     assert!(reading.capture.regions.iter().all(|region| !hex(&region.bytes).contains("5413330089020011")));
 }
+
+#[test]
+fn a_file_that_cannot_be_read_to_its_last_byte_is_kept_empty() {
+    // A well-formed object, then one whose length runs past the end, then a number.
+    let broken = [tlv(&[0x9F, 0x36], &[0, 1]), vec![0x9F, 0x46, 0x7F], tlv(&[0x5A], &PAN)].concat();
+    let wire = format!("BEGIN 2 1\nMETA 2 emv_aid A0000000041010\nDATA 2 EMV_SFI_01_R_1 0 {}\nEND 2 complete {}\n", hex(&broken), broken.len());
+    let mut capture = parse_capture(wire.as_bytes(), 2).unwrap();
+    assert!(emv::redact(&mut capture));
+    assert!(capture.regions[0].bytes.iter().all(|&byte| byte == 0));
+    assert!(capture.raw_events.iter().all(|event| !event.contains("5413330089020011")));
+}
+
+#[test]
+fn track_verification_data_stored_on_its_own_is_blanked() {
+    let record = tlv(&[0x70], &[tlv(&[0x9F, 0x1F], b"123456"), tlv(&[0x9F, 0x20], &[0x12, 0x34])].concat());
+    let wire = format!("BEGIN 2 1\nMETA 2 emv_aid A0000000041010\nDATA 2 EMV_SFI_01_R_1 0 {}\nEND 2 complete {}\n", hex(&record), record.len());
+    let mut capture = parse_capture(wire.as_bytes(), 2).unwrap();
+    assert!(emv::redact(&mut capture));
+    assert_eq!(hex(&capture.regions[0].bytes), "700E9F1F060000000000009F20020000");
+}
+
+#[test]
+fn a_trace_leaves_out_what_a_payment_card_answers() {
+    let lines = ["BEGIN 3 1", "NCI 3 RX 6105AABB", "NCI 3 TX 00001400A404000E325041592E5359532E444446303100",
+        "NCI 3 RX 00000A5A0854133300890200119000", "DATA 3 EMV_SFI_01_R_1 0 5A085413330089020011", "END 3 complete 10"];
+    let shown = know_nfc::device::hide_payment_answers(lines.iter().map(|line| line.to_string()).collect());
+    assert_eq!(shown[1], "NCI 3 RX 6105AABB");
+    assert_eq!(shown[3], "NCI 3 RX (oculto: 15 bytes de una tarjeta de pago)");
+    assert_eq!(shown[4], "DATA 3 EMV_SFI_01_R_1 0 (oculto: 10 bytes)");
+    assert!(shown.iter().all(|line| !line.contains("5413330089020011")));
+}

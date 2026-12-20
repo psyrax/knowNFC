@@ -233,7 +233,7 @@ impl<P: Port> Session<P> {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02X}");
         text
@@ -250,23 +250,41 @@ pub fn classic_sectors(sak: u8) -> Vec<u8> {
 }
 
 /// Wire frames of one read, in the grammar of [`crate::protocol`].
-struct Frames {
-    text: String,
-    bytes: usize,
-    issues: usize,
+pub(crate) struct Frames {
+    pub(crate) text: String,
+    pub(crate) bytes: usize,
+    pub(crate) issues: usize,
 }
 
 impl Frames {
-    fn meta(&mut self, key: &str, value: &str) {
+    pub(crate) fn new() -> Self {
+        Frames { text: "BEGIN 1 1\n".into(), bytes: 0, issues: 0 }
+    }
+
+    /// Close the read: complete when nothing was reported missing.
+    pub(crate) fn finish(mut self) -> String {
+        let status = if self.issues == 0 { "complete" } else { "partial" };
+        let _ = writeln!(self.text, "END 1 {status} {}", self.bytes);
+        self.text
+    }
+
+    /// One answer of any size, split into lines the protocol accepts.
+    pub(crate) fn file(&mut self, kind: &str, bytes: &[u8]) {
+        for (index, chunk) in bytes.chunks(128).enumerate() {
+            self.data(kind, index * 128, chunk);
+        }
+    }
+
+    pub(crate) fn meta(&mut self, key: &str, value: &str) {
         let _ = writeln!(self.text, "META 1 {key} {value}");
     }
 
-    fn data(&mut self, kind: &str, offset: usize, bytes: &[u8]) {
+    pub(crate) fn data(&mut self, kind: &str, offset: usize, bytes: &[u8]) {
         let _ = writeln!(self.text, "DATA 1 {kind} {offset} {}", hex(bytes));
         self.bytes += bytes.len();
     }
 
-    fn issue(&mut self, code: &str, kind: &str) {
+    pub(crate) fn issue(&mut self, code: &str, kind: &str) {
         let _ = writeln!(self.text, "ERROR 1 {code} {kind}");
         self.issues += 1;
     }
@@ -316,10 +334,12 @@ fn read_classic<P: Port>(session: &mut Session<P>, target: &Target, frames: &mut
     Ok(())
 }
 
-fn read_type2<P: Port>(session: &mut Session<P>, frames: &mut Frames) -> io::Result<()> {
+/// Read a Type 2 tag with `read_16`, which returns the four pages starting at
+/// the one asked for, or nothing when the tag refuses.
+pub(crate) fn read_type2(mut read_16: impl FnMut(u8) -> io::Result<Option<Vec<u8>>>, frames: &mut Frames) -> io::Result<()> {
     let mut pages: Vec<[u8; 4]> = Vec::new();
     while pages.len() < 256 {
-        let Some(chunk) = session.read_16(pages.len() as u8)? else { break };
+        let Some(chunk) = read_16(pages.len() as u8)? else { break };
         pages.extend(chunk.chunks_exact(4).map(|page| [page[0], page[1], page[2], page[3]]));
     }
     // A read near the end wraps around to page 0; drop the wrapped pages.
@@ -393,7 +413,7 @@ fn read_frames<P: Port>(session: &mut Session<P>) -> io::Result<String> {
     frames.meta("sak", &hex(&[target.sak]));
     match protocol {
         "MIFARE" => read_classic(session, &target, &mut frames)?,
-        "T2T" => read_type2(session, &mut frames)?,
+        "T2T" => read_type2(|page| session.read_16(page), &mut frames)?,
         _ => frames.issue("UNSUPPORTED", "NDEF"),
     }
     let status = if frames.issues == 0 { "complete" } else { "partial" };
