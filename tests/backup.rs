@@ -13,7 +13,8 @@ impl TestDirectory {
             let id = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!("know-nfc-test-{}-{id}", std::process::id()));
             match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
+                // Saved paths are canonical; on macOS the temporary directory is behind a symlink.
+                Ok(()) => return Self(fs::canonicalize(&path).unwrap()),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => panic!("could not create test directory: {error}"),
             }
