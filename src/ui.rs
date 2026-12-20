@@ -8,9 +8,10 @@ use know_nfc::{
     model::Capture,
     movilidad,
     ndef::{decode_capture_ndef, DisplayContent},
-    view, xixei,
+    stations::Stations,
+    suica, tripmap, view, xixei,
 };
-use std::{cell::RefCell, fmt::Write as _, path::{Path, PathBuf}, rc::Rc};
+use std::{cell::{Cell, RefCell}, fmt::Write as _, path::{Path, PathBuf}, rc::Rc};
 
 struct State {
     ports: Vec<String>,
@@ -35,6 +36,8 @@ struct Ui {
     content: gtk::Box,
     memory: gtk::Box,
     status: gtk::Label,
+    /// Station names for transit cards; empty when the table has not been installed.
+    stations: Stations,
     state: RefCell<State>,
 }
 
@@ -153,7 +156,7 @@ impl Ui {
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         top.add_css_class("topbar");
         let brand = label("", &["brand"]);
-        brand.set_markup("◈ KNOW<span foreground='#f6e900'>NFC</span>");
+        brand.set_markup("◈ KNOW<span foreground='#ff2f92'>NFC</span>");
         brand.set_hexpand(true);
         let reader = label("", &["reader"]);
         let ports = gtk::DropDown::from_strings(&[]);
@@ -239,6 +242,7 @@ impl Ui {
         let write_action = gio::SimpleAction::new("write", None);
         let ui = Rc::new(Self {
             window, read_action, write_action, reader, ports, backups, folder, plate, details, notices, content, memory, status,
+            stations: Stations::default_path().and_then(|path| Stations::load(&path).ok()).unwrap_or_default(),
             state: RefCell::new(State {
                 ports: Vec::new(),
                 folder: backup::default_directory().unwrap_or_else(|| "backups".into()),
@@ -313,7 +317,11 @@ impl Ui {
         self.reader.set_css_classes(&["reader", if found.is_empty() { "off" } else { "on" }]);
         self.reader.set_text(if found.is_empty() { "● Sin lector" } else { "● Lector" });
         if found.is_empty() {
-            self.set_status("Conecta un lector por USB. Si el XIXEI X7 aparece como disco, aprieta su botón; para la BomberCat, ejecuta scripts/diagnostico-usb.sh.", false);
+            self.set_status(if cfg!(target_os = "macos") {
+                "Sin lector: en macOS esta versión todavía no detecta lectores. Puedes abrir respaldos de la lista o con «Abrir archivo…»."
+            } else {
+                "Conecta un lector por USB. Si el XIXEI X7 aparece como disco, aprieta su botón; para la BomberCat, ejecuta scripts/diagnostico-usb.sh."
+            }, false);
         } else if self.state.borrow().ports.is_empty() && !force {
             self.set_status("Lector conectado.", false);
         }
@@ -334,8 +342,15 @@ impl Ui {
         self.backups.remove_all();
         for entry in &entries {
             let row = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            row.append(&label(&date(entry.saved_at), &[]));
-            row.append(&label(&entry.uid.as_deref().map_or_else(|| "Sin UID".into(), view::spaced_hex), &["mono", "muted", "small"]));
+            // Dates and identifiers alone do not tell cards apart; the name of the card does.
+            let title = backup::load_capture(&entry.path).map_or_else(|_| "Respaldo ilegible".to_owned(), |capture| view::card_title(&capture));
+            let title = label(&title, &["row-title"]);
+            title.set_ellipsize(pango::EllipsizeMode::End);
+            row.append(&title);
+            row.append(&label(&date(entry.saved_at), &["muted", "small"]));
+            let uid = label(&entry.uid.as_deref().map_or_else(|| "Sin UID".into(), view::spaced_hex), &["mono", "muted", "small"]);
+            uid.set_ellipsize(pango::EllipsizeMode::End);
+            row.append(&uid);
             self.backups.append(&row);
         }
         let selected = current.and_then(|path| entries.iter().position(|entry| entry.path == path))
@@ -524,6 +539,7 @@ impl Ui {
         let report = movilidad::report(capture);
         let classic = view::mifare_classic(capture);
         let payment = emv::report(capture);
+        let transit = suica::report(capture);
         self.state.borrow_mut().writable = xixei::classic_data_blocks(capture);
         self.update_read_action();
 
@@ -561,18 +577,14 @@ impl Ui {
         // A payment card is known by its number; its UID is often random on every read.
         let uid = payment.as_ref().and_then(|payment| payment.number.clone())
             .unwrap_or_else(|| meta("uid").map_or_else(|| "UID no disponible".into(), view::spaced_hex));
-        let uid = wrapping_label(&uid, &["uid"]);
+        // An eight-byte identifier does not fit on one line at full size.
+        let uid = wrapping_label(&uid, if uid.chars().count() > 20 { &["uid", "long"] } else { &["uid"] });
         uid.set_width_chars(11);
-        uid.set_max_width_chars(20);
+        uid.set_max_width_chars(24);
         uid.set_vexpand(true);
         uid.set_valign(gtk::Align::Center);
         body.append(&uid);
-        let title = report.as_ref().map(|report| report.title.to_owned())
-            .or_else(|| classic.as_ref().map(|classic| classic.name.to_owned()))
-            .or_else(|| payment.as_ref().map(|payment| payment.label.clone().unwrap_or_else(|| payment.network.to_owned())))
-            .or_else(|| meta("protocol").map(|value| view::meta_value("protocol", value)))
-            .unwrap_or_else(|| "Tarjeta sin identificar".into());
-        let title = label(&title, &["plate-title"]);
+        let title = label(&view::card_title(capture), &["plate-title"]);
         title.set_wrap(true);
         body.append(&title);
         if let Some(saved_at) = saved_at {
@@ -609,6 +621,9 @@ impl Ui {
         let body = gtk::Box::new(gtk::Orientation::Vertical, 14);
         if let Some(report) = &report {
             self.append_movements(&body, report);
+        }
+        if let Some(transit) = &transit {
+            self.append_transit(&body, transit);
         }
         if let Some(payment) = &payment {
             body.append(&payment_card(payment));
@@ -675,7 +690,7 @@ impl Ui {
                 item.append(&write);
             }
             body.append(&item);
-        } else if report.is_none() && payment.is_none() && records.is_empty() {
+        } else if report.is_none() && payment.is_none() && transit.is_none() && records.is_empty() {
             body.append(&label("Esta tarjeta no entregó un mensaje NDEF ni otro contenido que se pueda interpretar.", &["muted"]));
         }
         let aside = match records.len() {
@@ -695,6 +710,8 @@ impl Ui {
             let body = gtk::Box::new(gtk::Orientation::Vertical, 18);
             let width = groups.iter().flat_map(|group| &group.rows).map(|row| row.address.len()).max().unwrap_or(1);
             let mut previous_about = String::new();
+            // With something readable above, the bytes are reference material: start them folded.
+            let interpreted = report.is_some() || payment.is_some() || transit.is_some() || !records.is_empty();
             for group in &groups {
                 let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
                 head.append(&label(&group.label, &["group-title"]));
@@ -711,7 +728,7 @@ impl Ui {
                 let dump_label = value_label("", &["dump"]);
                 dump_label.set_markup(dump.trim_end());
                 let block = gtk::Box::new(gtk::Orientation::Vertical, 6);
-                block.append(&head);
+                block.set_margin_top(6);
                 // Sixteen sectors in a row are introduced once.
                 if !group.about.is_empty() && previous_about != group.about {
                     let about = wrapping_label(&group.about, &["muted"]);
@@ -723,10 +740,15 @@ impl Ui {
                 if !group.notes.is_empty() {
                     block.append(&explanation(&group.notes));
                 }
-                body.append(&block);
+                let fold = gtk::Expander::new(None);
+                fold.set_label_widget(Some(&head));
+                fold.set_child(Some(&block));
+                fold.set_expanded(!interpreted);
+                body.append(&fold);
             }
             let total: usize = groups.iter().map(|group| group.bytes).sum();
-            self.memory.append(&section("Memoria leída", &format!("{total} bytes"), &body));
+            let aside = if interpreted { format!("{total} bytes · abre una parte para ver sus bytes") } else { format!("{total} bytes") };
+            self.memory.append(&section("Memoria leída", &aside, &body));
         }
     }
 
@@ -781,9 +803,239 @@ impl Ui {
         wallet.append(&right);
         body.append(&wallet);
     }
+
+    /// Balance, history and map of a Japanese transit card.
+    fn append_transit(&self, body: &gtk::Box, report: &suica::Report) {
+        for warning in &report.warnings {
+            body.append(&wrapping_label(warning, &["notice"]));
+        }
+        let rows = view::transit_rows(report, &self.stations);
+        let trips = tripmap::build(report, &self.stations);
+        let summary = gtk::Box::new(gtk::Orientation::Horizontal, 40);
+        let figure = |title: &str, value: &str, unit: &str, class: &str| {
+            let item = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            item.append(&label(title, &["muted", "small"]));
+            item.append(&value_label(value, &[class]));
+            item.append(&label(unit, &["muted", "small"]));
+            item
+        };
+        if let Some(balance) = report.balance {
+            summary.append(&figure("Saldo en la tarjeta", &suica::yen(i32::from(balance)), "yenes", "balance"));
+        }
+        let dates: Vec<_> = report.history.iter().filter_map(|entry| entry.date).collect();
+        if let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) {
+            let span = if first == last { first.text() } else { format!("{} → {}", first.text(), last.text()) };
+            summary.append(&figure("Periodo guardado", &span, &format!("{} operaciones, las últimas que caben en la tarjeta", rows.len()), "figure"));
+        }
+        let spent: i32 = trips.days.iter().map(|day| day.spent).sum();
+        if !trips.legs.is_empty() {
+            summary.append(&figure("Viajes ubicados", &trips.legs.len().to_string(), &format!("{} en {} días", suica::yen(spent), trips.days.len()), "figure"));
+        }
+        body.append(&summary);
+
+        if trips.is_drawable() {
+            body.append(&trip_map(trips));
+        } else if self.stations.is_empty() {
+            let hint = wrapping_label(
+                "Para ver nombres de estación y el mapa hace falta la tabla de estaciones: ejecuta scripts/estaciones.py con la base de Metrodroid y vuelve a abrir este respaldo.",
+                &["notice"]);
+            hint.set_max_width_chars(90);
+            body.append(&hint);
+        }
+
+        let table = gtk::Grid::new();
+        table.set_column_spacing(28);
+        table.set_row_spacing(8);
+        table.set_halign(gtk::Align::Start);
+        let right = |column: usize| column >= 4;
+        for (column, title) in ["Fecha", "Hora", "Operación", "Dónde", "Importe", "Saldo posterior"].into_iter().enumerate() {
+            let header = label(title, &["th"]);
+            header.set_xalign(if right(column) { 1.0 } else { 0.0 });
+            table.attach(&header, column as i32, 0, 1, 1);
+        }
+        for (index, row) in rows.iter().enumerate() {
+            let tone = if row.debit { "debit" } else { "credit" };
+            let place = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            let name = value_label(&row.place, &[]);
+            name.set_wrap(true);
+            name.set_max_width_chars(52);
+            place.append(&name);
+            if !row.line.is_empty() {
+                place.append(&label(&row.line, &["muted", "small"]));
+            }
+            let cells: [(gtk::Widget, bool); 6] = [
+                (value_label(&row.date, &["mono"]).upcast(), false),
+                (value_label(&row.time, &["mono", "muted"]).upcast(), false),
+                (value_label(&row.what, &[]).upcast(), false),
+                (place.upcast(), false),
+                (value_label(&row.amount, &["mono", tone]).upcast(), true),
+                (value_label(&row.balance, &["mono"]).upcast(), true),
+            ];
+            for (column, (cell, right)) in cells.into_iter().enumerate() {
+                if let Some(text) = cell.downcast_ref::<gtk::Label>() {
+                    text.set_xalign(if right { 1.0 } else { 0.0 });
+                    text.set_yalign(0.0);
+                }
+                cell.set_valign(gtk::Align::Start);
+                table.attach(&cell, column as i32, index as i32 + 1, 1, 1);
+            }
+        }
+        body.append(&table);
+        let caveat = wrapping_label(
+            "La tarjeta guarda solo sus últimas operaciones. La hora existe para las compras y para los últimos pasos por torniquete; el importe de la operación más antigua no se puede calcular. Los nombres en inglés son romanizaciones automáticas: el japonés es el de referencia.",
+            &["muted", "small"]);
+        caveat.set_max_width_chars(100);
+        body.append(&caveat);
+    }
 }
 
-/// Every sector of a keyed card: read ones as open, the rest as closed so none reads as empty.
+/// The trips drawn as a schematic: stations where they are, a line per trip, one day at a time
+/// or all together. There is no street map underneath, so nothing is fetched from the network.
+fn trip_map(map: tripmap::TripMap) -> gtk::Box {
+    const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+    let chosen: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+    let area = gtk::DrawingArea::new();
+    area.set_content_height(460);
+    area.set_hexpand(true);
+    area.add_css_class("map");
+
+    let days = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let all = gtk::ToggleButton::with_label("Todos los días");
+    all.add_css_class("day");
+    all.set_active(true);
+    all.connect_toggled(glib::clone!(#[strong] chosen, #[weak] area, move |button| {
+        if button.is_active() {
+            chosen.set(None);
+            area.queue_draw();
+        }
+    }));
+    days.append(&all);
+    for (index, day) in map.days.iter().enumerate() {
+        let month = MONTHS[usize::from(day.date.month.clamp(1, 12)) - 1];
+        let button = gtk::ToggleButton::with_label(&format!("{} {month}", day.date.day));
+        button.add_css_class("day");
+        button.set_group(Some(&all));
+        button.set_tooltip_text(Some(&format!("{} · {} {} · {}", day.date.text(), day.trips, if day.trips == 1 { "viaje" } else { "viajes" }, suica::yen(day.spent))));
+        button.connect_toggled(glib::clone!(#[strong] chosen, #[weak] area, move |button| {
+            if button.is_active() {
+                chosen.set(Some(index));
+                area.queue_draw();
+            }
+        }));
+        days.append(&button);
+    }
+    let unplaced = map.unplaced;
+    area.set_draw_func(move |area, context, width, height| draw_trips(area, context, f64::from(width), f64::from(height), &map, chosen.get()));
+
+    let frame = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    frame.append(&gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&days).build());
+    frame.append(&area);
+    let mut note = "Mapa esquemático: cada estación está en su posición real y cada viaje es una línea recta entre dos estaciones, no el trazo de las vías.".to_owned();
+    if unplaced > 0 {
+        let _ = write!(note, " {unplaced} {} sin dibujar por falta de coordenadas.", if unplaced == 1 { "viaje quedó" } else { "viajes quedaron" });
+    }
+    let note = wrapping_label(&note, &["muted", "small"]);
+    note.set_max_width_chars(100);
+    frame.append(&note);
+    frame
+}
+
+fn draw_trips(area: &gtk::DrawingArea, context: &gtk::cairo::Context, width: f64, height: f64, map: &tripmap::TripMap, chosen: Option<usize>) {
+    // The palette of pulso.css; cairo does not read the stylesheet.
+    const PANEL: (f64, f64, f64) = (0.067, 0.078, 0.165);
+    const GRID: (f64, f64, f64) = (0.165, 0.184, 0.322);
+    const INK: (f64, f64, f64) = (0.933, 0.945, 0.984);
+    const DIM: (f64, f64, f64) = (0.490, 0.518, 0.678);
+    const NEON: (f64, f64, f64) = (1.0, 0.184, 0.573);
+    const CYAN: (f64, f64, f64) = (0.310, 0.890, 0.863);
+    let paint = |(red, green, blue): (f64, f64, f64), alpha: f64| context.set_source_rgba(red, green, blue, alpha);
+    paint(PANEL, 1.0);
+    let _ = context.paint();
+    context.set_line_width(1.0);
+    paint(GRID, 0.55);
+    let step = 40.0;
+    let mut x = 0.5;
+    while x < width {
+        context.move_to(x, 0.0);
+        context.line_to(x, height);
+        x += step;
+    }
+    let mut y = 0.5;
+    while y < height {
+        context.move_to(0.0, y);
+        context.line_to(width, y);
+        y += step;
+    }
+    let _ = context.stroke();
+
+    let active = |leg: &tripmap::Leg| chosen.is_none_or(|day| leg.day == day);
+    let touched = |index: usize| map.legs.iter().any(|leg| active(leg) && (leg.from == index || leg.to == index));
+    // Frame the stations of the chosen day, keeping the shape and leaving room for labels.
+    let (margin_x, margin_y) = (130.0, 40.0);
+    let framed = map.stops.iter().enumerate().filter(|(index, _)| touched(*index)).map(|(_, stop)| (stop.x, stop.y));
+    let (west, east, north, south) = framed.fold((f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY),
+        |(west, east, north, south), (x, y)| (west.min(x), east.max(x), north.min(y), south.max(y)));
+    // Two stations a street apart should not fill the whole drawing.
+    let (span_x, span_y) = ((east - west).max(0.04), (south - north).max(0.04));
+    let scale = ((width - 2.0 * margin_x) / span_x).min((height - 2.0 * margin_y) / span_y).max(1.0);
+    let (middle_x, middle_y) = ((west + east) / 2.0, (north + south) / 2.0);
+    let at = |index: usize| (width / 2.0 + (map.stops[index].x - middle_x) * scale, height / 2.0 + (map.stops[index].y - middle_y) * scale);
+
+    for pass in [false, true] {
+        for (number, leg) in map.legs.iter().enumerate().filter(|(_, leg)| active(leg) == pass) {
+            let ((x0, y0), (x1, y1)) = (at(leg.from), at(leg.to));
+            // A slight bow keeps the way out and the way back from hiding each other.
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let bow = 0.12 + 0.03 * (number % 3) as f64;
+            let (cx, cy) = ((x0 + x1) / 2.0 - dy * bow, (y0 + y1) / 2.0 + dx * bow);
+            context.move_to(x0, y0);
+            context.curve_to((x0 + 2.0 * cx) / 3.0, (y0 + 2.0 * cy) / 3.0, (x1 + 2.0 * cx) / 3.0, (y1 + 2.0 * cy) / 3.0, x1, y1);
+            if pass {
+                context.set_line_width(2.2);
+                paint(NEON, 0.95);
+            } else {
+                context.set_line_width(1.0);
+                paint(DIM, 0.35);
+            }
+            let _ = context.stroke();
+        }
+    }
+
+    let layout = area.create_pango_layout(None);
+    let mut font = pango::FontDescription::from_string("Share Tech Mono, Hack, Menlo, monospace 9");
+    font.set_weight(pango::Weight::Normal);
+    layout.set_font_description(Some(&font));
+    let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for (index, stop) in map.stops.iter().enumerate() {
+        let (x, y) = at(index);
+        let lit = touched(index);
+        let half = if lit { 4.0 } else { 2.5 };
+        context.rectangle(x - half, y - half, half * 2.0, half * 2.0);
+        paint(if lit { CYAN } else { DIM }, if lit { 1.0 } else { 0.6 });
+        let _ = context.fill();
+        if !lit {
+            continue;
+        }
+        layout.set_text(&stop.label);
+        let (text_width, text_height) = layout.pixel_size();
+        let (text_width, text_height) = (f64::from(text_width), f64::from(text_height));
+        // Try the four sides of the marker and keep the first that is free and inside the drawing.
+        let spots = [(x + 9.0, y - text_height / 2.0), (x - 9.0 - text_width, y - text_height / 2.0), (x - text_width / 2.0, y - 9.0 - text_height), (x - text_width / 2.0, y + 9.0)];
+        let free = |&(left, top): &(f64, f64)| {
+            left >= 2.0 && top >= 2.0 && left + text_width <= width - 2.0 && top + text_height <= height - 2.0
+                && !taken.iter().any(|&(l, t, w, h)| left < l + w && l < left + text_width && top < t + h && t < top + text_height)
+        };
+        let Some(&(text_x, text_y)) = spots.iter().find(|spot| free(spot)) else { continue };
+        taken.push((text_x, text_y, text_width, text_height));
+        context.rectangle(text_x - 3.0, text_y - 1.0, text_width + 6.0, text_height + 2.0);
+        paint(PANEL, 0.85);
+        let _ = context.fill();
+        paint(INK, 1.0);
+        context.move_to(text_x, text_y);
+        pangocairo::functions::show_layout(context, &layout);
+    }
+}
+
 /// What a payment card says about itself, and what was left out on purpose.
 fn payment_card(payment: &emv::Report) -> gtk::Box {
     let grid = gtk::Grid::new();
@@ -885,6 +1137,7 @@ fn explanation(notes: &[know_nfc::explain::Note]) -> gtk::Grid {
     grid
 }
 
+/// Every sector of a keyed card: read ones as open, the rest as closed so none reads as empty.
 fn sector_map(classic: &view::MifareClassic) -> gtk::Box {
     let map = gtk::Grid::new();
     map.set_column_spacing(6);

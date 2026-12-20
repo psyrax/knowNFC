@@ -130,3 +130,66 @@ fn write_summary_counts_each_outcome_and_names_refused_blocks() {
 No se pudo escribir en 2 bloques (8, 9): el sector no abrió con claves conocidas o la tarjeta rechazó el cambio.");
     assert_eq!(write_summary(&WriteReport::default()), "No había bloques que escribir.");
 }
+
+mod transit {
+    use know_nfc::model::{Capture, Meta, Region};
+    use know_nfc::stations::Stations;
+    use know_nfc::suica::{self, region_kind};
+    use know_nfc::view::{card_title, transit_rows};
+
+    const TABLE: &str = "0\t1\t1\t会社\tCo\t線\tLine\tあ\tAlpha\t35.0\t139.0\n0\t1\t2\t会社\tCo\t線\tLine\tべ\tBeta\t35.0\t139.2\n";
+
+    fn record(terminal: u8, process: u8, from: (u8, u8), to: (u8, u8), balance: u16) -> Vec<u8> {
+        let mut block = vec![0u8; 16];
+        block[0] = terminal;
+        block[1] = process;
+        block[4..6].copy_from_slice(&(19u16 << 9 | 11 << 5 | 6).to_be_bytes());
+        block[6..8].copy_from_slice(&[from.0, from.1]);
+        block[8..10].copy_from_slice(&[to.0, to.1]);
+        block[10..12].copy_from_slice(&balance.to_le_bytes());
+        block
+    }
+
+    fn capture(blocks: Vec<Vec<u8>>) -> Capture {
+        Capture {
+            meta: vec![Meta { key: "protocol".into(), value: "T3T".into() }],
+            regions: blocks.into_iter().enumerate()
+                .map(|(number, bytes)| Region { kind: region_kind(suica::SYSTEM, suica::HISTORY), offset: number as u32, bytes })
+                .collect(),
+            ..Capture::default()
+        }
+    }
+
+    #[test]
+    fn trip_load_and_unknown_station_are_worded_for_the_table() {
+        let capture = capture(vec![
+            record(0x16, 0x01, (1, 1), (1, 9), 1000),
+            record(0x1F, 0x02, (1, 2), (0, 0), 1200),
+            record(0x16, 0x01, (1, 1), (1, 2), 200),
+        ]);
+        let rows = transit_rows(&suica::report(&capture).unwrap(), &Stations::parse(TABLE));
+        assert_eq!((rows[0].what.as_str(), rows[0].place.as_str(), rows[0].line.as_str()), ("Viaje", "Alpha (あ) → Estación 01/09", "Co · Line"));
+        assert_eq!((rows[0].amount.as_str(), rows[0].balance.as_str(), rows[0].debit), ("-¥200", "¥1,000", true));
+        assert_eq!((rows[1].what.as_str(), rows[1].place.as_str(), rows[1].debit), ("Recarga", "Máquina de recarga · Beta (べ)", false));
+        assert_eq!(rows[1].amount, "+¥1,000");
+        assert_eq!((rows[2].amount.as_str(), rows[2].date.as_str(), rows[2].time.as_str()), ("—", "2019-11-06", ""));
+    }
+
+    #[test]
+    fn purchase_shows_its_time_and_an_undocumented_code_is_shown_as_is() {
+        let mut shop = record(0xC7, 0x46, (0, 0), (0, 0), 870);
+        shop[6] = 21 << 3;
+        shop[7] = 3 << 5;
+        let capture = capture(vec![shop, record(0x99, 0x55, (1, 1), (1, 2), 1000)]);
+        let rows = transit_rows(&suica::report(&capture).unwrap(), &Stations::default());
+        assert_eq!((rows[0].what.as_str(), rows[0].time.as_str(), rows[0].place.as_str()), ("Compra", "21:03", "Terminal de tienda"));
+        assert_eq!((rows[1].what.as_str(), rows[1].place.as_str()), ("Operación 55", "Estación 01/01 → Estación 01/02"));
+    }
+
+    #[test]
+    fn title_names_the_transit_card_and_falls_back_to_the_protocol() {
+        assert_eq!(card_title(&capture(vec![record(0x16, 1, (1, 1), (1, 2), 5)])), "Suica · transporte de Japón");
+        assert_eq!(card_title(&capture(Vec::new())), "NFC Forum Tipo 3");
+        assert_eq!(card_title(&Capture::default()), "Tarjeta sin identificar");
+    }
+}

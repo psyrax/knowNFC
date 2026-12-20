@@ -242,3 +242,76 @@ pub fn write_summary(report: &crate::xixei::WriteReport) -> String {
     }
     parts.join(" ")
 }
+
+/// What to call the card in a capture: its network or product when known, else its protocol.
+pub fn card_title(capture: &Capture) -> String {
+    let meta = |key: &str| capture.meta.iter().find(|entry| entry.key == key).map(|entry| entry.value.as_str());
+    crate::movilidad::report(capture).map(|report| report.title.to_owned())
+        .or_else(|| crate::suica::report(capture).map(|_| "Suica · transporte de Japón".to_owned()))
+        .or_else(|| mifare_classic(capture).map(|classic| classic.name.to_owned()))
+        .or_else(|| crate::emv::report(capture).map(|payment| payment.label.unwrap_or_else(|| payment.network.to_owned())))
+        .or_else(|| meta("protocol").map(|value| meta_value("protocol", value)))
+        .unwrap_or_else(|| "Tarjeta sin identificar".to_owned())
+}
+
+/// One line of a transit card's history, worded for a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransitRow {
+    pub date: String,
+    /// Departure and arrival when both gates are known, otherwise the one time there is.
+    pub time: String,
+    pub what: String,
+    /// Where it happened: the two stations of a trip, or the kind of machine.
+    pub place: String,
+    /// The line of the entry station, when the table knows it.
+    pub line: String,
+    pub amount: String,
+    pub balance: String,
+    /// True when money left the card.
+    pub debit: bool,
+}
+
+/// The history of a Japanese transit card, newest first, with station names where the table has them.
+pub fn transit_rows(report: &crate::suica::Report, stations: &crate::stations::Stations) -> Vec<TransitRow> {
+    use crate::suica::{process_name, signed_yen, terminal_name, yen, Detail, Place};
+    let name = |place: &Place| match stations.lookup(*place) {
+        Some(station) => station.label(),
+        None => format!("Estación {:02X}/{:02X}", place.line, place.station),
+    };
+    report.history.iter().map(|entry| {
+        let mut what = process_name(entry.process).map_or_else(|| format!("Operación {:02X}", entry.process), str::to_owned);
+        let machine = terminal_name(entry.terminal).map_or_else(|| format!("Terminal {:02X}", entry.terminal), str::to_owned);
+        let (time, place, line) = match &entry.detail {
+            Detail::Trip { entry: from, exit: to, entry_time, exit_time } => {
+                let time = match (entry_time, exit_time) {
+                    (Some(left), Some(arrived)) => format!("{} → {}", left.text(), arrived.text()),
+                    (None, Some(arrived)) => format!("→ {}", arrived.text()),
+                    _ => String::new(),
+                };
+                let line = stations.lookup(*from).map(|station| station.line_label()).unwrap_or_default();
+                // A load or a ticket machine names the station it stands in and no destination.
+                let place = if (to.line, to.station) == (0, 0) || from == to {
+                    if (from.line, from.station) == (0, 0) { machine } else { format!("{machine} · {}", name(from)) }
+                } else {
+                    format!("{} → {}", name(from), name(to))
+                };
+                (time, place, line)
+            }
+            Detail::Shop { time, .. } => {
+                what = "Compra".to_owned();
+                (time.map(|time| time.text()).unwrap_or_default(), machine, String::new())
+            }
+            Detail::Bus { line, stop } => (String::new(), format!("Línea {line:04X} · parada {stop:04X}"), String::new()),
+        };
+        TransitRow {
+            date: entry.date.map_or_else(|| "sin fecha".to_owned(), |date| date.text()),
+            time,
+            what,
+            place,
+            line,
+            amount: entry.amount.map_or_else(|| "—".to_owned(), signed_yen),
+            balance: yen(i32::from(entry.balance)),
+            debit: entry.amount.is_some_and(|amount| amount < 0),
+        }
+    }).collect()
+}

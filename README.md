@@ -16,6 +16,10 @@ Si Pulso no encuentra un puerto, ejecuta `bash scripts/diagnostico-usb.sh` en tu
 
 Un Proxmark3 con firmware Iceman se usa tal cual, sin instalar su cliente: conéctalo y elígelo en la barra superior. Lee MIFARE Classic, etiquetas Tipo 2 y tarjetas ISO-DEP (NDEF, Movilidad Integrada y de pago). Detalles en [docs/features/08-proxmark3.md](docs/features/08-proxmark3.md).
 
+## Suica y otras tarjetas de transporte de Japón
+
+Pulso abre los volcados FeliCa que produce `nfcprobe` (**Abrir archivo…**) y muestra el saldo, las últimas operaciones y un mapa de los viajes, con un botón por día. Para ver nombres de estación y el mapa, instala una vez la tabla de estaciones con `python3 scripts/estaciones.py ruta/a/felica_stations.db3`. Detalles en [docs/features/09-suica.md](docs/features/09-suica.md).
+
 ## Lector y escritor XIXEI X7
 
 Pulso también lee con un XIXEI X7. Da acceso a tu usuario una sola vez con `sudo bash scripts/permisos-xixei.sh`. Si al conectarlo aparece como el disco `X7 USB DISK`, aprieta su botón para pasarlo a modo lector. Con dos lectores conectados, elige cuál usar en la barra superior.
@@ -50,6 +54,7 @@ Para cargar el firmware, selecciona **Electronic Cats BomberCat** y el puerto de
 | NFC Forum Tipo 4 | Identidad y archivo NDEF público |
 | ISO 15693 / Tipo 5 | Identidad, bloques públicos y NDEF |
 | NFC Forum Tipos 1 y 3 | Identidad y NDEF público compatible |
+| Suica, PASMO, ICOCA y similares (FeliCa) | Saldo, últimas operaciones y pasos por torniquete, a partir de un volcado de `nfcprobe`. Los lectores de Pulso todavía no leen estos servicios |
 | Otras tecnologías detectadas | Identidad y parámetros disponibles. Las lecturas de contenido sin soporte se indican en el resultado |
 
 La cobertura depende del protocolo y la tarjeta. El firmware usa operaciones públicas de lectura. El JSON de esquema 1 conserva metadatos, regiones en hexadecimal, registros interpretados, incidencias y tramas aceptadas. Los respaldos tienen permisos privados en Linux y requieren un destino local que admita enlaces duros.
